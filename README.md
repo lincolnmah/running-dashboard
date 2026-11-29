@@ -7,6 +7,8 @@ A personal dashboard combining **Stryd** (running power) and **Garmin Connect** 
 ## What's in it
 
 - **Training load:** weekly running distance, weekly hours by sport (running, indoor rowing, strength), weekly Stryd RSS
+- **Training summary:** what you completed by Mon–Sun week, 2-week block, month or rolling 7 days: runs, run days, km, hours, longest run, pace, heart rate, RSS, rowing and strength sessions, and intensity as Stryd's time in power zones (below LT1, LT1–LT2, above LT2), with Garmin's heart-rate zones alongside. Walks and likely rides saved as runs in Garmin are left out.
+- **Lactate thresholds and zones:** LT1 and LT2 power, heart rate and flat pace (now and when fit), and Stryd's five power zones in watts, heart rate and pace. LT2 is Stryd's Critical Power; LT1 is 80% of it. Threshold heart rate (172 bpm) comes from the 9 Aug 2026 threshold run. The "now" values follow Stryd's CP nightly
 - **Fitness:** Critical Power history, running efficiency (watts per heartbeat)
 - **Recovery:** resting heart rate, sleep, Body Battery peak, all-day stress (7-day averages), with marathon days marked
 - **Running form:** the Stryd measures closest to the app's Form Profile attributes (Elastic Power → leg spring stiffness, Shock Protection → lower-body stress per km, Rhythm → cadence, Forward Drive → vertical ratio, Landing Control → impact loading rate), as monthly medians of steady runs since 14 Feb 2025
@@ -32,6 +34,8 @@ data/garmin/*.csv      Garmin exports (compact versions of the Personal API expo
 scripts/garmin_export.py      pulls Garmin data with your Personal API key
 scripts/run_garmin_export.bat double-click runner for Windows
 scripts/build_data.py         rebuilds docs/data.js from the CSVs
+scripts/ledger.py             training summary and threshold/zone estimates (called by build_data.py; standard library only)
+data/stryd/zones.csv          Stryd's seconds in power zones 1–5 for each run in runs.csv
 ```
 
 ## Updating

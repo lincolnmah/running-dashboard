@@ -29,6 +29,11 @@ out["generated"] = __import__("datetime").date.today().isoformat()
 asof = D / "stryd" / "as_of.txt"
 out["stryd_asof"] = asof.read_text().strip() if asof.exists() else max(out["stryd_runs"]["date"])
 out["garmin_asof"] = max(out["g_daily"]["date"])
+# training summary (weeks, 2-week blocks, months, 7-day rolling) and threshold/zone estimates
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ledger import build_ledger
+out["ledger"] = build_ledger(D, max(out["stryd_asof"], out["garmin_asof"]))
 js = "window.DASH = " + json.dumps(out, separators=(",", ":")) + ";\n"
 (ROOT / "docs" / "data.js").write_text(js)
 # cache-bust: point index.html at data.js?v=<hash of the data>

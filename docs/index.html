@@ -131,6 +131,15 @@ h2 { font-size: 17px; margin: 32px 0 4px; font-weight: 650; }
 .scroll-x { overflow-x: auto; }
 .callout { border-left: 3px solid var(--series-1); padding: 4px 0 4px 12px; margin: 8px 0 0; color: var(--text-secondary); }
 .callout b { color: var(--text-primary); }
+.zbar { display: flex; height: 6px; border-radius: 3px; overflow: hidden; background: var(--grid); margin-top: 8px; }
+.zbar span { display: block; height: 100%; }
+.card-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.seg.sm button { padding: 3px 10px; font-size: 12px; white-space: nowrap; }
+#ledgerCard .card-head { flex-wrap: wrap; row-gap: 8px; }
+.sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; vertical-align: 0; }
+.data-table td.dim { color: var(--text-muted); }
+.data-table tr.grp th { color: var(--text-muted); font-weight: 500; border-bottom: 0; padding-bottom: 0; }
+.tbl-wrap.tall { max-height: 420px; }
 footer { margin-top: 40px; color: var(--text-muted); font-size: 12px; }
 footer code { font-size: 11.5px; }
 @media (max-width: 600px) { .tile .value { font-size: 22px; } }
@@ -166,6 +175,20 @@ footer code { font-size: 11.5px; }
     <div class="card" data-chart="weeklyRss"></div>
   </div>
 
+  <h2 id="summary">Training summary</h2>
+  <p class="section-sub">What you actually completed, by Mon–Sun week, 2-week block, month or rolling 7 days. Intensity is Stryd's second-by-second time in power zones, grouped by your lactate thresholds: below LT1 (zone 1), between LT1 and LT2 (zones 2–3) and above LT2 (zones 4–5). Walks and likely rides saved as runs in Garmin are left out.</p>
+  <section class="tiles" id="ledgerTiles" aria-label="Latest periods"></section>
+  <div class="grid">
+    <div class="card full" id="ledgerCard"></div>
+  </div>
+
+  <h2 id="thresholds">Lactate thresholds and zones</h2>
+  <p class="section-sub">Estimated from your sessions, not a lactate test. LT2 is your Stryd Critical Power; LT1 is 80% of it, the line between Stryd's Easy and Moderate zones. Threshold heart rate comes from your 57-minute effort at 99% of CP on 9 Aug 2026. "When fit" uses your CP at the end of August 2026; "now" uses Stryd's current CP and updates nightly.</p>
+  <section class="tiles" id="thrTiles" aria-label="Thresholds"></section>
+  <div class="grid">
+    <div class="card full" id="zonesCard"></div>
+  </div>
+
   <h2>Fitness</h2>
   <p class="section-sub">Critical Power (CP) is the highest power you could hold for roughly 40–60 minutes. Efficiency is how much power you produce per heartbeat on steady runs — up means fitter.</p>
   <div class="grid">
@@ -198,7 +221,7 @@ footer code { font-size: 11.5px; }
 </div>
 <div class="tip" id="tip" role="status" aria-live="polite"></div>
 
-<script src="data.js?v=06d7571b37"></script>
+<script src="data.js?v=7a49e8f860"></script>
 <script>
 (() => {
 "use strict";
@@ -644,8 +667,187 @@ function renderForm() {
   }
 }
 
+// ---------- training summary + thresholds ----------
+const L = D.ledger;
+const colRows = (o) => { const k = Object.keys(o), n = o[k[0]].length, r = []; for (let i = 0; i < n; i++) { const x = {}; for (const kk of k) x[kk] = o[kk][i]; r.push(x); } return r; };
+const LV = {
+  weeks: { label: "Weeks", rows: colRows(L.weeks), title: (r) => `Week of ${fmtDate(toT(r.start))}` },
+  blocks: { label: "2-week blocks", rows: colRows(L.blocks), title: (r) => `${fmtDate(toT(r.start))} – ${fmtDate(toT(r.end))}` },
+  months: { label: "Months", rows: colRows(L.months), title: (r) => monthTitle(toT(r.start)) },
+  roll: { label: "7-day rolling", rows: colRows(L.roll), title: (r) => `7 days to ${fmtDate(toT(r.date))}` },
+};
+for (const v of Object.values(LV)) for (const r of v.rows) r.t = toT(r.start || r.date);
+const BAND = [["below", "Below LT1", "--series-3"], ["mid", "LT1–LT2", "--series-4"], ["above", "Above LT2", "--series-2"]];
+const paceFmt = (s) => s == null ? "–" : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+let ledgerView = "weeks";
+try { const v = localStorage.getItem("dash-ledger-view"); if (v && LV[v]) ledgerView = v; } catch (e) {}
+
+function zbar(r) {
+  const b = document.createElement("div"); b.className = "zbar";
+  if (r.below == null) return b;
+  for (const [k, , c] of BAND) { const s = document.createElement("span"); s.style.width = r[k] + "%"; s.style.background = C(c); b.appendChild(s); }
+  b.setAttribute("role", "img"); b.setAttribute("aria-label", `${nf(r.below)}% below LT1, ${nf(r.mid)}% LT1–LT2, ${nf(r.above)}% above LT2`);
+  return b;
+}
+function renderLedgerTiles() {
+  const box = $("#ledgerTiles"); box.replaceChildren();
+  const last2 = (rows) => [rows[rows.length - 1], rows[rows.length - 2]];
+  const rl = LV.roll.rows, [r0, r1] = [rl[rl.length - 1], rl[rl.length - 8]];
+  const items = [
+    ["Last 7 days", r0, r1, `${fmtDate(toT(r0.date) - 6 * DAY)} – ${fmtDate(toT(r0.date))}`, "the 7 days before"],
+    ["This week", ...last2(LV.weeks.rows), null, "last week"],
+    ["Last 2 weeks", ...last2(LV.blocks.rows), null, "the block before"],
+    ["This month", ...last2(LV.months.rows), null, "last month"],
+  ];
+  for (const [label, cur, prev, when, vs] of items) {
+    const dd = cur.km - (prev ? prev.km : 0);
+    const span = when || `${fmtDate(toT(cur.start))} – ${fmtDate(toT(cur.end))}`;
+    const t = tile(label + (cur.partial ? " (so far)" : ""), nf(cur.km, 1) + " km", span);
+    const s2 = document.createElement("div"); s2.className = "sub";
+    s2.textContent = `${nf(cur.runs)} runs · ${nf(cur.h, 1)} h · ${dd >= 0 ? "+" : "−"}${nf(Math.abs(dd), 1)} km vs ${vs}`;
+    t.appendChild(s2);
+    const z = document.createElement("div"); z.className = "sub";
+    z.textContent = cur.below != null ? `${nf(cur.below)}% below LT1 · ${nf(cur.mid)}% LT1–LT2 · ${nf(cur.above)}% above LT2` : "No Stryd power data";
+    t.append(zbar(cur), z);
+    box.appendChild(t);
+  }
+}
+function ledgerTable(view) {
+  const v = LV[view], rr = v.rows.filter((r) => inR(r.t)).slice().reverse();
+  if (view === "roll") return { cols: ["7 days to", "Runs", "km", "km/day", "Hours", "<LT1 %", "LT1–LT2 %", ">LT2 %"],
+    rows: rr.map((r) => [fmtDate(r.t), nf(r.runs), nf(r.km, 1), nf(r.km / 7, 1), nf(r.h, 1), nf(r.below), nf(r.mid), nf(r.above)]) };
+  return { cols: [view === "months" ? "Month" : view === "blocks" ? "Block" : "Week of", "Runs", "Days", "km", "Hours", "Longest km", "Pace /km", "Avg HR", "RSS",
+      "P1 %", "P2 %", "P3 %", "P4 %", "P5 %", "<LT1 %", "LT1–LT2 %", ">LT2 %", "HR Z1–2 %", "HR Z3 %", "HR Z4–5 %", "Rowing", "Strength"],
+    rows: rr.map((r) => [(view === "months" ? monthTitle(r.t) : view === "blocks" ? v.title(r) : fmtDate(r.t)) + (r.partial ? " (so far)" : ""),
+      nf(r.runs), nf(r.days), nf(r.km, 1), nf(r.h, 1), nf(r.long, 1), paceFmt(r.pace_s), nf(r.hr), nf(r.rss),
+      nf(r.p1), nf(r.p2), nf(r.p3), nf(r.p4), nf(r.p5), nf(r.below), nf(r.mid), nf(r.above), nf(r.hz12), nf(r.hz3), nf(r.hz45), nf(r.row), nf(r.str)]) };
+}
+function renderLedgerCard() {
+  const c = $("#ledgerCard"); c.replaceChildren();
+  const head = document.createElement("div"); head.className = "card-head";
+  const h = document.createElement("h3"); h.textContent = "Volume and intensity"; head.appendChild(h);
+  const tools = document.createElement("div"); tools.className = "card-tools";
+  const seg = document.createElement("div"); seg.className = "seg sm"; seg.setAttribute("role", "group"); seg.setAttribute("aria-label", "Period");
+  for (const [k, v] of Object.entries(LV)) {
+    const b = document.createElement("button"); b.textContent = v.label; b.setAttribute("aria-pressed", String(k === ledgerView));
+    b.onclick = () => { ledgerView = k; try { localStorage.setItem("dash-ledger-view", k); } catch (e) {} renderLedgerCard(); };
+    seg.appendChild(b);
+  }
+  const btn = document.createElement("button"); btn.className = "tbl-toggle"; btn.textContent = "Table"; btn.setAttribute("aria-expanded", "false");
+  tools.append(seg, btn); head.appendChild(tools); c.appendChild(head);
+  const p = document.createElement("p"); p.className = "desc";
+  p.textContent = ledgerView === "roll" ? "Kilometres in the 7 days ending each day (divide by 7 for the daily average), with the power-zone split of those 7 days underneath."
+    : "Kilometres per period, with the share of running time in each power band underneath. Hover for runs, hours, pace and heart rate; the table has everything, including each of Stryd's five zones and Garmin's heart-rate zones.";
+  c.appendChild(p);
+  const lg = document.createElement("div"); lg.className = "legend";
+  for (const [name, col] of [["Distance", "--series-1"], ...BAND.map(([, n, cc]) => [n, cc])]) { const sp = document.createElement("span"); const i = document.createElement("i"); i.style.background = C(col); sp.append(i, document.createTextNode(name)); lg.appendChild(sp); }
+  c.appendChild(lg);
+  const box = document.createElement("div"); box.className = "chart"; c.appendChild(box);
+  const tw = document.createElement("div"); tw.className = "tbl-wrap tall"; tw.hidden = true; c.appendChild(tw);
+  btn.onclick = () => { const open = tw.hidden; tw.hidden = !open; box.hidden = open; btn.setAttribute("aria-expanded", String(open)); btn.textContent = open ? "Chart" : "Table"; if (open) renderTable(tw, ledgerTable(ledgerView)); };
+  drawLedger(box, ledgerView);
+}
+function drawLedger(box, view) {
+  box.replaceChildren();
+  const v = LV[view], rr = v.rows.filter((r) => inR(r.t));
+  if (!rr.length) return empty(box, "No runs in this date range.");
+  const W = Math.max(280, box.clientWidth || 600), top = 200, gap = 10, zh = 34, m = { l: 44, r: 12, t: 10, b: 24 };
+  const H = m.t + top + gap + zh + m.b, iw = W - m.l - m.r;
+  const yMax = Math.max(...rr.map((r) => r.km)), ticks = niceTicks(0, yMax || 1, 4), yHi = ticks[ticks.length - 1];
+  const y = (km) => m.t + top - km / yHi * top, zy = m.t + top + gap;
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", "aria-label": `${v.label}: kilometres and power-zone split` }, box);
+  const g = el("g", {}, svg);
+  for (const tv of ticks) { el("line", { x1: m.l, x2: W - m.r, y1: y(tv), y2: y(tv), stroke: tv === 0 ? C("--axis") : C("--grid"), "stroke-width": 1 }, g); const tx = el("text", { x: m.l - 6, y: y(tv) + 4, "text-anchor": "end" }, g); tx.textContent = tickFmt(tv); }
+  const zl = el("text", { x: m.l - 6, y: zy + zh / 2 + 4, "text-anchor": "end", class: "lbl" }, g); zl.textContent = "Zones";
+  const t0 = rr[0].t, t1 = view === "roll" ? rr[rr.length - 1].t : toT(rr[rr.length - 1].end) + DAY;
+  const x = (t) => m.l + (t - t0) / Math.max(DAY, t1 - t0) * iw;
+  const tt = timeTicks(t0, t1, iw);
+  for (const t of tt.ticks) { const tx = el("text", { x: x(t), y: H - 6, "text-anchor": "middle" }, g); tx.textContent = tt.fmt(t); }
+  raceMarkers(g, x, m.t, m.t + top, t0, t1);
+  const bandC = BAND.map(([, , cc]) => C(cc));
+  const tipItems = (r) => {
+    const it = [{ name: "Distance", value: `${nf(r.km, 1)} km` }, { name: "Runs", value: nf(r.runs) }, { name: "Hours", value: nf(r.h, 1) }];
+    if (view !== "roll") it.push({ name: "Pace", value: paceFmt(r.pace_s) + " /km" }, { name: "Avg HR", value: r.hr ? nf(r.hr) + " bpm" : "–" });
+    if (r.below != null) BAND.forEach(([k, n], i) => it.push({ name: n, color: bandC[i], value: nf(r[k]) + "%" }));
+    return it;
+  };
+  if (view === "roll") {
+    let d = ""; rr.forEach((r, i) => { d += `${i ? "L" : "M"}${x(r.t)},${y(r.km)}`; });
+    el("path", { d: d + `L${x(rr[rr.length - 1].t)},${y(0)}L${x(rr[0].t)},${y(0)}Z`, fill: C("--series-1"), opacity: 0.12 }, g);
+    el("path", { d, fill: "none", stroke: C("--series-1"), "stroke-width": 2, "stroke-linejoin": "round" }, g);
+    const sw = Math.max(1, iw / rr.length);
+    for (const r of rr) { if (r.below == null) continue; let acc = 0; BAND.forEach(([k], i) => { el("rect", { x: x(r.t) - sw / 2, width: sw + 0.5, y: zy + zh * acc / 100, height: zh * r[k] / 100, fill: bandC[i] }, g); acc += r[k]; }); }
+    const cross = el("line", { y1: m.t, y2: zy + zh, stroke: C("--axis"), visibility: "hidden" }, g);
+    const dot = el("circle", { r: 4, fill: C("--series-1"), stroke: C("--surface-1"), "stroke-width": 2, visibility: "hidden" }, g);
+    const ov = el("rect", { x: m.l, y: m.t, width: iw, height: top + gap + zh, fill: "transparent" }, g);
+    ov.addEventListener("pointermove", (ev) => {
+      const b = svg.getBoundingClientRect(), px = (ev.clientX - b.left) * (W / b.width), t = t0 + (px - m.l) / iw * (t1 - t0);
+      let best = rr[0]; for (const r of rr) if (Math.abs(r.t - t) < Math.abs(best.t - t)) best = r;
+      cross.setAttribute("x1", x(best.t)); cross.setAttribute("x2", x(best.t)); cross.setAttribute("visibility", "visible");
+      dot.setAttribute("cx", x(best.t)); dot.setAttribute("cy", y(best.km)); dot.setAttribute("visibility", "visible");
+      showTip(ev, v.title(best), tipItems(best));
+    });
+    ov.addEventListener("pointerleave", () => { cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); hideTip(); });
+    return;
+  }
+  for (const r of rr) {
+    const xa = x(r.t), xb = x(toT(r.end) + DAY), bw = Math.max(1, (xb - xa) * (rr.length > 80 ? 0.85 : 0.75)), cx = (xa + xb) / 2;
+    const yt = y(r.km), hgt = y(0) - yt, rad = Math.min(3, bw / 2, hgt);
+    if (r.km > 0) el("path", { d: `M${cx - bw / 2},${y(0)} V${yt + rad} Q${cx - bw / 2},${yt} ${cx - bw / 2 + rad},${yt} H${cx + bw / 2 - rad} Q${cx + bw / 2},${yt} ${cx + bw / 2},${yt + rad} V${y(0)} Z`, fill: C("--series-1"), opacity: r.partial ? 0.55 : 1 }, g);
+    if (r.below != null) { let acc = 0; BAND.forEach(([k], i) => { el("rect", { x: cx - bw / 2, width: bw, y: zy + zh * acc / 100, height: Math.max(0, zh * r[k] / 100), fill: bandC[i] }, g); acc += r[k]; }); }
+    const hit = el("rect", { x: xa, y: m.t, width: Math.max(4, xb - xa), height: top + gap + zh, fill: "transparent", tabindex: 0 }, g);
+    const on = (ev) => { hit.setAttribute("fill", C("--wash")); showTip(ev, v.title(r) + (r.partial ? " (so far)" : ""), tipItems(r)); };
+    hit.addEventListener("pointermove", on);
+    hit.addEventListener("focus", () => { const b = hit.getBoundingClientRect(); on({ clientX: b.right, clientY: b.top + 20 }); });
+    hit.addEventListener("pointerleave", () => { hit.setAttribute("fill", "transparent"); hideTip(); });
+    hit.addEventListener("blur", () => { hit.setAttribute("fill", "transparent"); hideTip(); });
+  }
+}
+function renderThresholds() {
+  const T = L.thresholds, box = $("#thrTiles"); box.replaceChildren();
+  box.append(
+    tile("LT2 · Critical Power", `${nf(T.cp_now)} W`, `Stryd's CP on ${fmtDate(toT(T.cp_now_date))} · ${nf(T.cp_fit)} W when fit`),
+    tile("LT2 heart rate", `${nf(T.lthr)} bpm`, "threshold heart rate, from your 9 Aug 2026 effort"),
+    tile("LT2 flat pace", `${T.lt2_pace_now} /km`, `${T.lt2_pace_fit} /km when fit`),
+    tile("LT1 power", `${nf(T.lt1_w_now)} W`, `80% of CP · ${nf(T.lt1_w_fit)} W when fit`),
+    tile("LT1 heart rate", `${nf(T.lt1_hr)} bpm`, "when fit · the least certain estimate"),
+    tile("LT1 flat pace", `${T.lt1_pace_now} /km`, `${T.lt1_pace_fit} /km when fit`),
+  );
+  const c = $("#zonesCard"); c.replaceChildren();
+  const head = document.createElement("div"); head.className = "card-head";
+  const h = document.createElement("h3"); h.textContent = "Training zones"; head.appendChild(h); c.appendChild(head);
+  const p = document.createElement("p"); p.className = "desc";
+  p.textContent = `Stryd's five power zones as percentages of Critical Power, in watts now (CP ${nf(T.cp_now)} W) and when fit (CP ${nf(T.cp_fit)} W). Heart rate follows your heart-rate-to-power trend from January–April 2026, anchored at ${T.lthr} bpm at CP. Flat pace assumes your usual running effectiveness of ${T.re.toFixed(2)} at ${T.kg} kg; hills and wind change it.`;
+  c.appendChild(p);
+  const wrap = document.createElement("div"); wrap.className = "scroll-x"; c.appendChild(wrap);
+  const t = document.createElement("table"); t.className = "data-table";
+  const hr = document.createElement("tr"); for (const s of ["Zone", "Band", "% of CP", "Watts now", "Watts when fit", "Heart rate when fit", "Flat pace now"]) { const th = document.createElement("th"); th.textContent = s; hr.appendChild(th); }
+  const th = document.createElement("thead"); th.appendChild(hr); t.appendChild(th);
+  const tb = document.createElement("tbody");
+  const bandCol = { "Below LT1": "--series-3", "LT1 to LT2": "--series-4", "Above LT2": "--series-2" };
+  for (const z of L.zones) {
+    const tr = document.createElement("tr");
+    const cells = [`${z.zone} ${z.name}`, z.band, z.pct, `${z.w_now} W`, `${z.w_fit} W`, z.hr_fit === "–" ? "–" : `${z.hr_fit} bpm`, `${z.pace_now} /km`];
+    cells.forEach((v, i) => { const td = document.createElement("td"); if (i === 0) { const s = document.createElement("i"); s.className = "sw"; s.style.background = C(bandCol[z.band]); td.appendChild(s); } td.appendChild(document.createTextNode(v)); tr.appendChild(td); });
+    tb.appendChild(tr);
+  }
+  t.appendChild(tb); wrap.appendChild(t);
+  const co = document.createElement("p"); co.className = "callout";
+  const off = T.hr_offset_30d;
+  if (off != null && Math.abs(off) >= 8) {
+    co.append("Over the last 30 days your heart rate has run ", Object.assign(document.createElement("b"), { textContent: `about ${Math.abs(off)} bpm ${off > 0 ? "higher" : "lower"}` }),
+      ` than in January–April at the same power (${T.hr_offset_runs} runs), so the heart-rate column will read ${off > 0 ? "too hard" : "too easy"} for now. Set your effort by power until it settles.`);
+  } else {
+    co.append(off == null ? "Not enough recent runs with heart rate to compare against your January–April level." : `Over the last 30 days your heart rate has been within ${Math.abs(off)} bpm of its January–April level at the same power, so the heart-rate column is a fair guide.`);
+  }
+  c.appendChild(co);
+  const n = document.createElement("p"); n.className = "desc"; n.style.marginTop = "10px";
+  n.textContent = "Stryd's auto CP drops when your best efforts age out of its window, even if your fitness hasn't, so after a break it can understate you. A Stryd CP test or a solo 20–30 minute time trial resets it, and every number here follows. Early 2025 zone splits lean hard because your first CP estimates (202–222 W) were low.";
+  c.appendChild(n);
+}
+
 // ---------- page ----------
-function renderAll() { renderTiles(); renderCharts(); renderForm(); }
+function renderAll() { renderTiles(); renderCharts(); renderLedgerTiles(); renderLedgerCard(); renderThresholds(); renderForm(); }
 { const cv = $("#coverage"); const b = (t) => { const e = document.createElement("b"); e.textContent = t; return e; };
   cv.append("Stryd: ", b(`${fmtDate(STRYD_START)} – ${fmtDate(toT(D.stryd_asof))}`), " · Garmin: ", b(`${fmtDate(START_ALL)} – ${fmtDate(toT(D.garmin_asof))}`)); }
 const ft = $("#footer");
